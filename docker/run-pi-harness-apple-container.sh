@@ -8,10 +8,10 @@ CONFIG_VOLUME="pi-global-config-data"
 # 1. Build image if missing
 container image inspect "${IMAGE_NAME}" >/dev/null 2>&1 || {
   echo "==> Building ${IMAGE_NAME}..."
-  container build -t "${IMAGE_NAME}" .
+  container build --no-cache -t "${IMAGE_NAME}" .
 }
 
-# 2. Ensure volume exists
+# 2. Ensure volumes exist
 container volume inspect "${CONFIG_VOLUME}" >/dev/null 2>&1 || container volume create "${CONFIG_VOLUME}" >/dev/null
 
 # 3. Clean up stale container if still registered
@@ -21,7 +21,9 @@ if container inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
 fi
 
 # 4. Collect volume mounts
-MOUNTS=("-v" "${CONFIG_VOLUME}:/home/node/.pi/agent")
+MOUNTS=(
+  "-v" "${CONFIG_VOLUME}:/home/node/.pi/agent"
+)
 
 for target in "$@"; do
   if [[ ! -d "${target}" ]]; then
@@ -54,7 +56,7 @@ for target in "$@"; do
 done
 
 # 5. Run new container instance
-exec container run --rm -it \
+exec container run --memory 4g --rm -it \
   --name "${CONTAINER_NAME}" \
   "${MOUNTS[@]}" \
   -w /workspace \

@@ -8,17 +8,22 @@ CONFIG_VOLUME="pi-global-config-data"
 # 1. Build image if missing
 docker image inspect "${IMAGE_NAME}" >/dev/null 2>&1 || {
   echo "==> Building ${IMAGE_NAME}..."
-  docker build -t "${IMAGE_NAME}" .
+  docker build --no-cache -t "${IMAGE_NAME}" .
 }
 
-# 2. Remove existing container if present
-if docker container inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
-  echo "==> Removing existing container '${CONTAINER_NAME}'..."
-  docker rm -f "${CONTAINER_NAME}" >/dev/null
+# 2. Ensure volumes exist
+docker volume inspect "${CONFIG_VOLUME}" >/dev/null 2>&1 || docker volume create "${CONFIG_VOLUME}" >/dev/null
+
+# 3. Clean up stale container if still registered
+if docker inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
+  echo "==> Cleaning stale container '${CONTAINER_NAME}'..."
+  docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
 fi
 
-# 3. Collect volume mounts
-MOUNTS=("-v" "${CONFIG_VOLUME}:/home/node/.pi/agent")
+# 4. Collect volume mounts
+MOUNTS=(
+  "-v" "${CONFIG_VOLUME}:/home/node/.pi/agent"
+)
 
 for target in "$@"; do
   if [[ ! -d "${target}" ]]; then
@@ -36,10 +41,9 @@ for target in "$@"; do
     echo "    Masking guarded files..."
     MOUNTS+=("-v" "/dev/null:${WORKSPACE}/.guard:ro")
 
-    # Read patterns, trim whitespace with pure bash, skip comments/empty lines
     while IFS= read -r pattern || [[ -n "${pattern}" ]]; do
-      pattern="${pattern#"${pattern%%[![:space:]]*}"}" # strip leading space
-      pattern="${pattern%"${pattern##*[![:space:]]}"}" # strip trailing space
+      pattern="${pattern#"${pattern%%[![:space:]]*}"}"
+      pattern="${pattern%"${pattern##*[![:space:]]}"}"
       [[ -z "${pattern}" || "${pattern}" =~ ^# ]] && continue
 
       while IFS= read -r -d '' match; do
@@ -51,8 +55,8 @@ for target in "$@"; do
   fi
 done
 
-# 4. Run new container instance
-exec docker run --rm -it \
+# 5. Run new container instance
+exec docker run --memory 4g --rm -it \
   --name "${CONTAINER_NAME}" \
   "${MOUNTS[@]}" \
   -w /workspace \
