@@ -61,6 +61,18 @@ await write-todos({ todos: [/* five unchanged entries */] });
 - Use a one-line commit message that names the extension, such as `todowrite: add drift gate`.
 - Run the verification commands before a commit.
 
+## Formal model
+
+`specs/PiTodoTree.tla` models the cache, the branch entries, `/tree` navigation, and the drift budget. TLC needs a JDK, which this repository does not install. Run it from the repository root:
+
+```sh
+java -XX:+UseParallelGC -cp /path/to/tla2tools.jar tlc2.TLC \
+  -config extensions/todowrite/specs/PiTodoTree.cfg extensions/todowrite/specs/PiTodoTree.tla
+```
+
+- Keep `MaxNudges` in the config equal to `NUDGES_PER_RUN`.
+- Add a case to `index.test.ts` for each violation the model finds.
+
 ## Structure
 
 - `index.ts` registers the tool, the command, the status line, the widget, and the hooks.

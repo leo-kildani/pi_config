@@ -263,4 +263,9 @@ export default function (pi: ExtensionAPI): void {
 	};
 	pi.on("session_start", refreshFromSession);
 	pi.on("session_tree", refreshFromSession);
+
+	// An aborted run can drop the tool result of a write whose patch the cache
+	// already applied, which leaves memory ahead of the branch. agent_settled
+	// fires after every run, aborted or not, so the rebuild repairs it.
+	pi.on("agent_settled", refreshFromSession);
 }

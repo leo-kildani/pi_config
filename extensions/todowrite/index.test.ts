@@ -68,9 +68,9 @@ function createContext(todos?: unknown[]) {
 /** Extension with its state loaded from a stored tool result, as on resume. */
 async function seed(todos: unknown[]) {
 	const extension = createExtension();
-	const { ctx } = createContext(todos);
+	const { ctx, branch } = createContext(todos);
 	await extension.handlers.get("session_start")!({ type: "session_start" }, ctx);
-	return { ...extension, ctx };
+	return { ...extension, ctx, branch };
 }
 
 const twoTodos = [
@@ -233,5 +233,76 @@ describe("prompt anchor", () => {
 		await handlers.get("session_compact")!({ type: "session_compact", reason: "threshold" }, ctx);
 
 		assert.equal(sentMessages.length, 0);
+	});
+});
+
+/**
+ * Cases the TLA+ model in specs/PiTodoTree.tla explores: writes whose result is
+ * lost, /tree moves to an older, sibling, or uninitialized branch, and the
+ * per-run nudge budget across those moves.
+ */
+describe("lifecycle and branch state", () => {
+	const writeEntry = (todos: unknown[]) => ({
+		type: "message",
+		message: { role: "toolResult", toolName: "write-todos", details: { todos } },
+	});
+	const answer = (outcome = "completed") => ({ outcome, toolResults: [] as unknown[], entries: [] as unknown[] });
+
+	async function anchorText(handlers: Map<string, Handler>, ctx: ExtensionContext) {
+		const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
+		await handlers.get("before_agent_start")!(event, ctx);
+		return event.systemPromptOptions.sections.todos;
+	}
+
+	it("rebuilds the list after /tree moves up to an older result", async () => {
+		const { handlers, ctx, branch } = await seed(twoTodos);
+		branch.splice(0, branch.length, writeEntry([{ id: "todo-1", content: "one", status: "in_progress" }]));
+
+		await handlers.get("session_tree")!({ type: "session_tree" }, ctx);
+
+		assert.equal(await anchorText(handlers, ctx), "0/1 complete. In progress: todo-1 one.");
+	});
+
+	it("clears the list after /tree moves to an uninitialized branch", async () => {
+		const { handlers, ctx, branch } = await seed(twoTodos);
+		branch.length = 0;
+
+		await handlers.get("session_tree")!({ type: "session_tree" }, ctx);
+
+		assert.equal(await anchorText(handlers, ctx), undefined);
+	});
+
+	it("repairs a write whose tool result never landed", async () => {
+		const { handlers, ctx, tool } = await seed(twoTodos);
+		await handlers.get("agent_start")!({ type: "agent_start" }, ctx);
+		// The patch lands in memory, then the run aborts before the result persists.
+		await tool.execute("call-1", { todos: [{ id: "todo-1", status: "completed" }] }, undefined, undefined, ctx);
+
+		await handlers.get("agent_settled")!({ type: "agent_settled", aborted: true }, ctx);
+
+		assert.equal(await anchorText(handlers, ctx), "0/2 complete. In progress: todo-2 two. Pending: todo-1.");
+	});
+
+	it("keeps one nudge per run across a tree switch", async () => {
+		const { handlers, ctx, tool } = await seed(twoTodos);
+		await handlers.get("agent_start")!({ type: "agent_start" }, ctx);
+		await tool.execute("call-1", { todos: [{ id: "todo-1", status: "in_progress" }] }, undefined, undefined, ctx);
+		const first = (await handlers.get("turn_end")!(answer(), ctx)) as { continue?: boolean };
+		await handlers.get("session_tree")!({ type: "session_tree" }, ctx);
+
+		const second = await handlers.get("turn_end")!(answer(), ctx);
+
+		assert.equal(first.continue, true);
+		assert.equal(second, undefined);
+	});
+
+	it("stays quiet on an aborted or errored turn", async () => {
+		const { handlers, ctx, tool } = await seed(twoTodos);
+		await handlers.get("agent_start")!({ type: "agent_start" }, ctx);
+		await tool.execute("call-1", { todos: [{ id: "todo-1", status: "in_progress" }] }, undefined, undefined, ctx);
+
+		for (const outcome of ["aborted", "error"]) {
+			assert.equal(await handlers.get("turn_end")!(answer(outcome), ctx), undefined);
+		}
 	});
 });
