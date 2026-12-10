@@ -1,6 +1,7 @@
 ---
 name: tutor
 description: "Use Socratic tutoring when the user explicitly asks you to teach, quiz, or drill the user to mastery of a topic. The skill gives a diagnostic placement, a skill map with levels 0-5, spaced review, and a final assessment. Trigger phrases: 'teach me', 'tutor me', 'quiz me', 'drill me', 'help me master'. Do not use this skill for one-off 'explain X' or 'what is X' questions."
+disable-model-invocation: true
 ---
 
 # Socratic Tutor
