@@ -2,7 +2,7 @@
 
 ## Overview
 
-This repository is one pi package. It contains skills in `skills/` and extensions in `extensions/`. The root `package.json` declares both resource sets under the `pi` key. Node 22 and pnpm 11 execute the tooling.
+This repository is a collection of pi packages. Each directory under `skills/` and `extensions/` is an installable package with its own `package.json`. The root `package.json` is the all-in-one package. It contains skills in `skills/` and extensions in `extensions/`. The root `package.json` declares both resource sets under the `pi` key. Node 22 and pnpm 11 execute the tooling.
 
 ## Setup and commands
 
@@ -37,10 +37,10 @@ This repository is one pi package. It contains skills in `skills/` and extension
 
 ## Project structure
 
-- `package.json` — the pi manifest. It lists `pi.skills` and `pi.extensions`.
+- `package.json` — the all-in-one pi manifest. It lists `pi.skills` and `pi.extensions`. Install the root to load every skill and every extension.
 - `packages.txt` — the external pi packages from `settings.json`. One source per line.
-- `skills/` — skill packages. Each has a `SKILL.md`.
-- `extensions/` — three extensions. Each has an `index.ts` entry point.
+- `skills/` — nine skill packages. Each has a `SKILL.md` and a `package.json` with `pi.skills`. Install one alone with `pi install ./skills/<name>`.
+- `extensions/` — three extension packages. Each has an `index.ts` entry point and a `package.json` with `pi.extensions`. Install one alone with `pi install ./extensions/<name>`.
 - `tsconfig.json` — one type-check config for all extensions.
 
 ## Git workflow

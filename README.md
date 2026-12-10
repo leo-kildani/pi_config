@@ -1,21 +1,47 @@
 # pi config
 
-A personal pi package. It contains skills and extensions.
+A collection of pi packages. It contains 9 skill packages, 3 extension packages, and one all-in-one package.
 
 ## Install for usage
 
-Install the package from the git repository:
+You have three options.
+
+### Install everything together
+
+Install the root package from the git repository:
 
 ```bash
 pi install git:github.com/leo-kildani/pi_config
 ```
 
-Pi loads two resource sets from the root `package.json`:
+The root `package.json` loads every skill and every extension.
 
-- `skills/` — reusable skill instructions.
-- `extensions/` — plan, todowrite, and webtools.
+### Install one package alone
 
-The file `packages.txt` lists external pi packages.
+Each directory under `skills/` and `extensions/` is its own pi package with its own `package.json`. Install one package from a checkout of this repository:
+
+```bash
+pi install ./skills/ask
+pi install ./skills/eli5
+pi install ./skills/handoff
+pi install ./skills/test-driven-development
+pi install ./skills/tutor
+pi install ./skills/using-git-worktrees
+pi install ./skills/verification-before-completion
+pi install ./skills/writing-for-agents
+pi install ./skills/writing-in-ste
+pi install ./extensions/plan
+pi install ./extensions/todowrite
+pi install ./extensions/webtools
+```
+
+Each package is also ready for npm publish under its own name (`leok-pi-skill-<name>` or `leok-pi-<name>`).
+
+### Try a package without installing it
+
+```bash
+pi -e ./extensions/plan
+```
 
 The webtools extension needs API keys. Copy `extensions/webtools/env.json.example` to `extensions/webtools/env.json`. Set the `exa` and `parallel` keys in that file. You can also set `EXA_API_KEY` and `PARALLEL_API_KEY` in the process environment.
 
