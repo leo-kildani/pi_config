@@ -1,20 +1,32 @@
 /**
  * todowrite extension
  *
- * A single replace-style todo tool for live plan execution tracking.
+ * A single patch-style todo tool for live plan execution tracking.
  *
- * The whole list is the state. Every call REPLACES the list with the entries
- * passed; anything not mentioned is removed. The plan flow loads a fresh set
- * in one call, then re-passes the full list as statuses flip.
+ * The whole list is the state. A call sends only the entries that change, plus
+ * optional `remove` and `clear` fields, so one status flip is one short entry.
  *
  * State lives in tool-result details, so forking and branching keep the todo
  * list correct for each point in history. No files are written.
+ *
+ * The list is anchored in the prompt, restated after compaction, and guarded by
+ * one drift nudge per run when an answer walks away from open work.
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
-import { TODO_STATUSES, type Todo, type TodoStatus, resolveTodos, sanitizeTodos } from "./resolve.ts";
+import {
+	TODO_STATUSES,
+	type Todo,
+	type TodoStatus,
+	completedCount,
+	describeTodos,
+	hasOpenWork,
+	resolveTodos,
+	sanitizeTodos,
+	shouldNudge,
+} from "./resolve.ts";
 
 interface TodoDetails {
 	todos: Todo[];
@@ -37,18 +49,24 @@ const STATUS_COLOR = {
 } as const;
 
 const TodoParams = Type.Object({
-	todos: Type.Array(
-		Type.Object({
-			id: Type.String({ description: "Stable todo id. Example: todo-1" }),
-			content: Type.Optional(
-				Type.String({
-					description:
-						"Todo text. Required for a new id. For an existing id, omit to keep the current text.",
-				}),
-			),
-			status: Type.Optional(StringEnum(TODO_STATUSES)),
-		}),
+	todos: Type.Optional(
+		Type.Array(
+			Type.Object({
+				id: Type.String({ description: "Stable todo id. Example: todo-1" }),
+				content: Type.Optional(
+					Type.String({
+						description:
+							"Todo text. Required for a new id. For an existing id, omit to keep the current text.",
+					}),
+				),
+				status: Type.Optional(StringEnum(TODO_STATUSES)),
+			}),
+		),
 	),
+	remove: Type.Optional(
+		Type.Array(Type.String(), { description: "Ids to drop from the list. Example: [\"todo-1\"]" }),
+	),
+	clear: Type.Optional(Type.Boolean({ description: "Start from an empty list before applying todos." })),
 });
 
 const TodoOutput = Type.Object({
@@ -60,10 +78,6 @@ const TodoOutput = Type.Object({
 		}),
 	),
 });
-
-function completedCount(list: Todo[]): number {
-	return list.filter((t) => t.status === "completed").length;
-}
 
 function rowText(t: Todo): string {
 	return `[${STATUS_CHAR[t.status]}] ${t.id}: ${t.content}`;
@@ -79,6 +93,10 @@ export default function (pi: ExtensionAPI): void {
 	let todos: Todo[] = [];
 	// Whether the todo list widget is currently shown.
 	let widgetVisible = false;
+	// Per-run drift-gate state. A run may nudge once, and only when it changed the list.
+	let touchedThisRun = false;
+	let nudgesLeft = 1;
+	const NUDGES_PER_RUN = 1;
 
 	/** Rebuild in-memory state from the session branch. Scans tool results for
 	 * this tool and applies the last one found, so the list matches the current
@@ -100,7 +118,7 @@ export default function (pi: ExtensionAPI): void {
 	}
 
 	function updateUI(ctx: ExtensionContext): void {
-		const hasWork = todos.some((t) => t.status === "pending" || t.status === "in_progress");
+		const hasWork = hasOpenWork(todos);
 		if (!hasWork) {
 			ctx.ui.setStatus("todowrite", undefined);
 			return;
@@ -130,16 +148,16 @@ export default function (pi: ExtensionAPI): void {
 		name: "write-todos",
 		label: "write-todos",
 		description:
-			"Maintain the session's single todo list. Every call REPLACES the whole list " +
-			"with the entries you pass; anything you do not mention is removed. " +
-			"Pass the full current list on every call, changing status or content as needed. " +
+			"Create, update, or drop todos in the session's single todo list. " +
 			"Each entry has id, content, and status. Statuses: pending, in_progress, completed, cancelled. " +
-			"For an existing id, omit content to keep the current text, or omit status to keep the current status. " +
-			"For a new id, content is required and status defaults to pending. " +
-			"Every call returns the full current list. " +
-			"Rules: keep at most one todo in_progress at a time. " +
-			"Mark a todo completed as soon as its step finishes. " +
-			"Use the tool for multi-step work, not trivial one-off tasks.",
+			"Every call returns the full current list.",
+		promptSnippet: "Track multi-step work in the session todo list",
+		promptGuidelines: [
+			"Use write-todos to track multi-step work. Keep one todo in_progress while you work on it.",
+			"Call write-todos in the same turn that finishes a step. Do not save status updates for the end.",
+			"Send only the entries that change. write-todos keeps the todos you do not mention.",
+			"Pass remove to drop finished todos, or clear to start a new list.",
+		],
 		parameters: TodoParams,
 		outputSchema: TodoOutput,
 		annotations: {
@@ -150,18 +168,19 @@ export default function (pi: ExtensionAPI): void {
 		},
 
 		async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
-			// Replace the whole list: resolve each passed entry against the old
-			// list (keep omitted content/status for existing ids), then swap.
-			const result = resolveTodos(todos, params.todos);
+			// Patch semantics: resolve the change set against the old list, then swap.
+			const result = resolveTodos(todos, params);
 			if (!result.ok) {
 				const structured: Static<typeof TodoOutput> = { todos };
 				return {
 					content: [{ type: "text", text: `Error: ${result.error}` }],
 					details: { todos },
 					structuredContent: structured,
+					isError: true,
 				};
 			}
 			todos = result.todos;
+			touchedThisRun = true;
 
 			const structured: Static<typeof TodoOutput> = { todos };
 			return {
@@ -186,6 +205,53 @@ export default function (pi: ExtensionAPI): void {
 		if (event.toolName !== "write-todos") return;
 		updateUI(ctx);
 		syncWidget(ctx);
+	});
+
+	// A run starts with a fresh nudge budget.
+	pi.on("agent_start", async () => {
+		touchedThisRun = false;
+		nudgesLeft = NUDGES_PER_RUN;
+	});
+
+	// Catch the answer that walks away from open work. The budget bounds the
+	// loop, because the nudged answer can end the same way.
+	pi.on("turn_end", async (event) => {
+		const nudge = shouldNudge({
+			outcome: event.outcome,
+			toolResults: event.toolResults.length,
+			touched: touchedThisRun,
+			nudgesLeft,
+			todos,
+		});
+		if (!nudge) return;
+		nudgesLeft -= 1;
+		return {
+			entries: [
+				...event.entries,
+				{
+					type: "custom_message" as const,
+					customType: "todowrite-drift",
+					content: `The todo list still has open work: ${describeTodos(todos)} Update write-todos before you finish.`,
+					display: false,
+				},
+			],
+			continue: true,
+		};
+	});
+
+	// Anchor the live list in the prompt. A patch call needs the ids, and this
+	// keeps them in view after the tool result scrolls out of the window.
+	pi.on("before_agent_start", async (event) => {
+		const summary = describeTodos(todos);
+		if (summary) event.systemPromptOptions.sections.todos = summary;
+	});
+
+	// Compaction summarizes old tool results, so the list can vanish from context
+	// while the extension still holds it. Restate it once.
+	pi.on("session_compact", async () => {
+		const summary = describeTodos(todos);
+		if (!summary) return;
+		pi.sendMessage({ customType: "todowrite", content: `Todo list: ${summary}`, display: false });
 	});
 
 	// Rebuild state from the session branch on load, switch, and tree navigate,

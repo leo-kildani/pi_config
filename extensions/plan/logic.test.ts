@@ -156,6 +156,12 @@ describe("buildInstructions", () => {
 		assert.match(prompt, /Do not update task checkboxes in the plan file/i);
 	});
 
+	it("tells the agent to send only the changed todo entries", () => {
+		const prompt = buildInstructions("/plans/build-plan-abc.md");
+		assert.match(prompt, /only the entries that change/i);
+		assert.doesNotMatch(prompt, /full list/i);
+	});
+
 	it("falls back to plan task checkboxes when no todo tool is available", () => {
 		const prompt = buildInstructions("/plans/build-plan-abc.md");
 		assert.match(prompt, /If no todo-tracking tool is available, update Workflow task checkboxes in the plan file/i);

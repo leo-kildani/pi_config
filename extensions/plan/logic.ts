@@ -127,7 +127,7 @@ export function buildInstructions(planPath: string): string {
 1. Read the plan file fully before you change code.
 2. Follow the Workflows in order. For each workflow, complete its Build tasks, then its Verify tasks. Keep at most one task in progress.
 3. Before execution tracking, check whether a todo-tracking tool is available. Use it if available, such as \`tools:write-todos\` or an equivalent.
-4. When you use a todo-tracking tool, create one todo for each Workflow task and pass the full list as task statuses change. Do not update task checkboxes in the plan file.
+4. When you use a todo-tracking tool, create one todo for each Workflow task. Send only the entries that change as work moves. Pass remove to drop finished todos. Do not update task checkboxes in the plan file.
 5. If no todo-tracking tool is available, update Workflow task checkboxes in the plan file as each task finishes.
 6. Stay inside the Scope.
 7. Complete the Verify tasks after the last change. Run the plan's verification commands and inspect the full output.

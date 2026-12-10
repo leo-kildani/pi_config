@@ -1,5 +1,5 @@
 /**
- * Pure todo-list resolution for the write-todos tool.
+ * Pure todo-list logic for the write-todos tool.
  *
  * No external imports and no IO, so the module is safe to unit-test in
  * isolation. All mutable state lives in index.ts; this module only transforms
@@ -23,8 +23,42 @@ export interface TodoEntry {
 	status?: TodoStatus;
 }
 
+/** One change set. Unmentioned todos are kept, so a call can flip one status. */
+export interface TodoChanges {
+	todos?: TodoEntry[];
+	remove?: string[];
+	clear?: boolean;
+}
+
 export function isTodoStatus(v: unknown): v is TodoStatus {
 	return v === "pending" || v === "in_progress" || v === "completed" || v === "cancelled";
+}
+
+export function completedCount(list: Todo[]): number {
+	return list.filter((t) => t.status === "completed").length;
+}
+
+/** Whether the list still holds work. */
+export function hasOpenWork(list: Todo[]): boolean {
+	return list.some((t) => t.status === "pending" || t.status === "in_progress");
+}
+
+/**
+ * One compact line of list state, for the prompt anchor and the compaction note.
+ * The pending ids are the part that survives compaction; the cap keeps the line short.
+ */
+export function describeTodos(list: Todo[], maxIds = 6): string | undefined {
+	if (!hasOpenWork(list)) return undefined;
+	const parts = [`${completedCount(list)}/${list.length} complete.`];
+	const doing = list.find((t) => t.status === "in_progress");
+	if (doing) parts.push(`In progress: ${doing.id} ${doing.content}.`);
+	const pending = list.filter((t) => t.status === "pending");
+	if (pending.length > 0) {
+		const shown = pending.slice(0, maxIds).map((t) => t.id);
+		const rest = pending.length - shown.length;
+		parts.push(`Pending: ${shown.join(", ")}${rest > 0 ? ` (+${rest} more)` : ""}.`);
+	}
+	return parts.join(" ");
 }
 
 /** Ids that appear more than once in one call, in first-seen order. */
@@ -43,14 +77,18 @@ export function findDuplicateIds(entries: TodoEntry[]): string[] {
 export type ResolveResult = { ok: true; todos: Todo[] } | { ok: false; error: string };
 
 /**
- * Replace the old list with the passed entries.
+ * Apply a change set to the old list.
  *
+ * - Unmentioned ids are kept.
  * - Existing id: keeps current content and status when omitted. An explicitly
  *   blank content counts as omitted.
  * - New id: needs non-blank content; status defaults to pending.
+ * - `remove` drops ids and wins over `todos`. An unknown id is an error.
+ * - `clear` starts from an empty list.
  * - Duplicate ids in one call: whole call rejected, state unchanged.
  */
-export function resolveTodos(oldTodos: Todo[], entries: TodoEntry[]): ResolveResult {
+export function resolveTodos(oldTodos: Todo[], changes: TodoChanges): ResolveResult {
+	const entries = changes.todos ?? [];
 	const dupes = findDuplicateIds(entries);
 	if (dupes.length > 0) {
 		return {
@@ -61,27 +99,55 @@ export function resolveTodos(oldTodos: Todo[], entries: TodoEntry[]): ResolveRes
 		};
 	}
 
-	const next: Todo[] = [];
+	const next: Todo[] = (changes.clear ? [] : oldTodos).map((t) => ({ ...t }));
 	for (const entry of entries) {
-		const existing = oldTodos.find((t) => t.id === entry.id);
+		const existing = next.find((t) => t.id === entry.id);
 		if (existing) {
-			next.push({
-				id: existing.id,
-				content: entry.content?.trim() ? entry.content : existing.content,
-				status: entry.status ?? existing.status,
-			});
-		} else {
-			if (!entry.content?.trim()) {
-				return { ok: false, error: `Todo ${entry.id} is new; content is required.` };
-			}
-			next.push({
-				id: entry.id,
-				content: entry.content,
-				status: entry.status ?? "pending",
-			});
+			if (entry.content?.trim()) existing.content = entry.content;
+			if (entry.status) existing.status = entry.status;
+			continue;
 		}
+		if (!entry.content?.trim()) {
+			return { ok: false, error: `Todo ${entry.id} is new; content is required.` };
+		}
+		next.push({
+			id: entry.id,
+			content: entry.content,
+			status: entry.status ?? "pending",
+		});
 	}
-	return { ok: true, todos: next };
+
+	const remove = new Set(changes.remove ?? []);
+	const unknown = [...remove].filter((id) => !next.some((t) => t.id === id));
+	if (unknown.length > 0) {
+		return { ok: false, error: `Cannot remove unknown todo id(s): ${unknown.join(", ")}.` };
+	}
+	return { ok: true, todos: next.filter((t) => !remove.has(t.id)) };
+}
+
+/** What the drift gate needs to know about one finished turn. */
+export interface DriftGate {
+	outcome: "completed" | "aborted" | "error";
+	/** Tool results in this turn. Zero means the turn was a text answer. */
+	toolResults: number;
+	/** Whether the run changed the list. A stale list never nags. */
+	touched: boolean;
+	nudgesLeft: number;
+	todos: Todo[];
+}
+
+/**
+ * True when the model has just answered the user while the list still has work.
+ * The nudge budget bounds the loop: the nudged answer can qualify again.
+ */
+export function shouldNudge(gate: DriftGate): boolean {
+	return (
+		gate.outcome === "completed" &&
+		gate.toolResults === 0 &&
+		gate.touched &&
+		gate.nudgesLeft > 0 &&
+		hasOpenWork(gate.todos)
+	);
 }
 
 /**
