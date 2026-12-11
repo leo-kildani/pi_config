@@ -40,7 +40,7 @@ This repository is a collection of pi packages. Each directory under `skills/` a
 - `package.json` — the all-in-one pi manifest. It lists `pi.skills` and `pi.extensions`. Install the root to load every skill and every extension.
 - `packages.txt` — the external pi packages from `settings.json`. One source per line.
 - `skills/` — nine skill packages. Each has a `SKILL.md` and a `package.json` with `pi.skills`. Install one alone with `pi install ./skills/<name>`.
-- `extensions/` — three extension packages. Each has an `index.ts` entry point and a `package.json` with `pi.extensions`. Install one alone with `pi install ./extensions/<name>`.
+- `extensions/` — four extension packages. Each has an `index.ts` entry point and a `package.json` with `pi.extensions`. Install one alone with `pi install ./extensions/<name>`.
 - `tsconfig.json` — one type-check config for all extensions.
 
 ## Git workflow

@@ -1,6 +1,6 @@
 # pi config
 
-A collection of pi packages. It contains 9 skill packages, 3 extension packages, and one all-in-one package.
+A collection of pi packages. It contains 9 skill packages, 4 extension packages, and one all-in-one package.
 
 ## Install for usage
 
@@ -31,6 +31,7 @@ pi install ./skills/verification-before-completion
 pi install ./skills/writing-for-agents
 pi install ./skills/writing-in-ste
 pi install ./extensions/plan
+pi install ./extensions/subagent
 pi install ./extensions/todowrite
 pi install ./extensions/webtools
 ```
