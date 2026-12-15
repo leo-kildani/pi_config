@@ -24,31 +24,24 @@ import {
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
 	type ExtensionAPI,
+	formatReadLineRange,
 	getAgentDir,
 	getMarkdownTheme,
 	type JsonAgentSessionEvent,
 	truncateHead,
+	type UsageRecord,
 	withFileMutationQueue,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentScope, discoverAgents } from "./agents.ts";
+import { usageRecord } from "./usage.ts";
 
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
 const COLLAPSED_ITEM_COUNT = 10;
 const PER_TASK_OUTPUT_CAP = 50 * 1024;
 const TRUNCATION_NOTICE_RESERVE = 256;
-
-// Pi 1.9 exports formatReadLineRange; the pinned dev type package predates it.
-export function formatLineRange(offset: unknown, limit: unknown): string {
-	if (offset == null && limit == null) return "";
-	const start = offset == null ? 1 : Number(offset);
-	if (!Number.isFinite(start)) return "";
-	if (limit == null) return `:${start}`;
-	const end = start + Number(limit) - 1;
-	return Number.isFinite(end) ? `:${start}${end ? `-${end}` : ""}` : "";
-}
 
 function formatTokens(count: number): string {
 	if (count < 1000) return count.toString();
@@ -102,7 +95,7 @@ function formatToolCall(
 		case "read": {
 			const rawPath = (args.file_path || args.path || "...") as string;
 			const filePath = shortenPath(rawPath);
-			const lineRange = formatLineRange(args.offset, args.limit);
+			const lineRange = formatReadLineRange(args.offset, args.limit);
 			let text = themeFg("accent", filePath);
 			if (lineRange) {
 				text += themeFg("warning", lineRange);
@@ -377,6 +370,7 @@ async function runSingleAgent(
 	signal: AbortSignal | undefined,
 	onUpdate: OnUpdateCallback | undefined,
 	makeDetails: (results: SingleResult[]) => SubagentDetails,
+	appendUsage: (record: UsageRecord) => void,
 ): Promise<SingleResult> {
 	if (signal?.aborted) {
 		return createUnstartedResult(agentName, task, step, "aborted", "Subagent was aborted before starting");
@@ -481,6 +475,8 @@ async function runSingleAgent(
 					if (!currentResult.model) currentResult.model = message.model;
 					currentResult.stopReason = message.stopReason;
 					currentResult.errorMessage = message.errorMessage;
+					const record = usageRecord(message, currentResult.agent);
+					if (record) appendUsage(record);
 				}
 				emitUpdate();
 			};
@@ -747,6 +743,7 @@ export default function (pi: ExtensionAPI) {
 						signal,
 						chainUpdate,
 						makeDetails("chain"),
+						(record) => pi.appendUsage(record),
 					);
 					results.push(result);
 
@@ -838,6 +835,7 @@ export default function (pi: ExtensionAPI) {
 							}
 						},
 						makeDetails("parallel"),
+						(record) => pi.appendUsage(record),
 					);
 					allResults[index] = result;
 					emitParallelUpdate();
@@ -874,6 +872,7 @@ export default function (pi: ExtensionAPI) {
 					signal,
 					onUpdate,
 					makeDetails("single"),
+					(record) => pi.appendUsage(record),
 				);
 				const isError = isFailedResult(result);
 				if (isError) {
