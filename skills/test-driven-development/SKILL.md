@@ -108,7 +108,7 @@ Confirm:
 
 ### GREEN - Minimal Code
 
-Use `skill:ponytail` when writing code. Write the simplest code that passes the test.
+Write the simplest code that passes the test.
 
 **Good Example**:
 ```
@@ -152,8 +152,6 @@ Confirm:
 
 ### REFACTOR - Clean Up
 
-Use `skill:ponytail` while refactoring.
-
 After green only:
 - Remove duplication
 - Improve names
@@ -165,7 +163,7 @@ Do not force a refactor. If code is already clean, move on.
 
 **If the refactor breaks a test,** Fix it. Re-run the tests until they pass.
 
-At the end of refactoring, use `skill:ponytail-debt` to harvest any `shortcut:` comments left in the code and report the debt.
+At the end of refactoring, report any `shortcut:` comments you added, and the limit each one names.
 
 ### Repeat
 
@@ -211,8 +209,7 @@ Before you mark the work complete:
 - [ ] You classified the change as a feature, bugfix, or a refactor.
 - [ ] You followed the RED-GREEN-REFACTOR cycle correctly, in order for each task.
 - [ ] You wrote your tests with [writing-good-tests.md](references/writing-good-tests.md).
-- [ ] You used `skill:ponytail` when writing and refactoring code.
-- [ ] You used `skill:ponytail-debt` after refactoring to harvest any `shortcut:` comments.
+- [ ] You wrote the smallest code that passes the test.
 - [ ] All tests pass.
 - [ ] The output is clean. No errors and no warnings.
 - [ ] The tests cover all edge cases and errors for their task only.
