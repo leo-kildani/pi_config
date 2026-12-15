@@ -57,6 +57,8 @@ To enable project-local agents, pass `agentScope: "both"` (or `"project"`). Only
 
 When running interactively, the tool prompts for confirmation before running project-local agents unless the session trust context reports trusted and the agents come from that session project's `.pi/agents` directory. Agents loaded from another task `cwd` still require confirmation. Set `confirmProjectAgents: false` to disable confirmation.
 
+A session with no UI cannot show that prompt. In that case the tool refuses to run project-local agents. It does not run them silently. The call returns a canceled result.
+
 ## Usage
 
 ### Single agent
@@ -94,6 +96,11 @@ Use a chain: first have explorer find the session store, then have builder add t
 - All tool calls with formatted arguments
 - Final output rendered as Markdown
 - Per-task usage (for chain/parallel)
+
+**Chain progress**:
+- The header counts completed steps against the number of steps you asked for, for example `1/4 steps`
+- A stopped chain keeps the full total, so a partial run never looks complete
+- The ✓ icon needs every requested step to succeed
 
 **Parallel mode streaming**:
 - Shows all tasks with live status (⏳ running, ✓ done, ✗ failed)
@@ -144,7 +151,11 @@ Project agents override user agents with the same name when `agentScope: "both"`
 - **Spawn errors**: Tool returns the spawn diagnostic
 - **stopReason "error"**: LLM error is propagated with its error message
 - **Abort**: Ctrl+C sends SIGTERM, escalates to SIGKILL after five seconds if needed, and preserves partial details/usage
-- **Chain mode**: Stops at the first failing step and reports which step failed
+- **Chain mode**: Stops at the first failing step and reports which step failed, for example `Chain stopped at step 2 of 4`
+- **First error wins**: a child that reports an error and then sends a normal message stays failed, and its error message is kept
+- **Abort**: the status is `aborted` as soon as the abort is requested, even when the child exits on its own
+- **Setup failure**: a failed prompt write reports that one task as failed; the other parallel tasks still run and report
+- **Canceled prompt**: a declined or refused project-agent confirmation returns a canceled result with `isError`, so the calling model sees a non-success
 
 ## Limitations
 
