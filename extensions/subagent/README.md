@@ -10,6 +10,7 @@ Delegate tasks to specialized subagents with isolated context windows.
 - **Markdown rendering**: Final output rendered with proper formatting (expanded view)
 - **Usage display**: Shows turns, tokens, cost, and context usage inside each subagent result
 - **Abort support**: Ctrl+C propagates to kill subagent processes
+- **Session accounting**: Reports subagent usage to the session footer and `/session` with `pi.appendUsage()`
 
 ## Structure
 
@@ -18,6 +19,8 @@ subagent/
 ├── README.md            # This file
 ├── index.ts             # The extension (entry point)
 ├── agents.ts            # Agent discovery logic
+├── usage.ts             # Usage record for pi.appendUsage()
+├── usage.test.ts        # Tests for usage.ts
 └── agents/              # Sample agent definitions
     ├── explorer.md      # Read-only search and scoping
     └── builder.md       # Edits existing files

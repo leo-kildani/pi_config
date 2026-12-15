@@ -54,6 +54,10 @@ The file `packages.txt` lists the external pi packages. Install each entry:
 while read -r pkg; do pi install "$pkg"; done < packages.txt
 ```
 
+## Pi version
+
+The packages are verified with Pi 1.10.0. The minimum host version is 1.9.0, because `extensions/subagent` imports `formatReadLineRange` from `@earendil-works/pi-coding-agent`. The Pi 1.10.0 change to codemode `reachesTools` does not apply here, because every extension in this repository registers its tools at load.
+
 ## Docker harness
 
 The Docker image runs as the unprivileged `node` user with UID and GID 1000. The user's home directory is `/home/node`. Pi stores its agent configuration, sessions, and state in `/home/node/.pi/agent`.
