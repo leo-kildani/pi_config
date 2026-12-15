@@ -35,6 +35,17 @@ import {
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentScope, discoverAgents } from "./agents.ts";
+import { gateProjectAgents } from "./gate.ts";
+import {
+	type ChildResult,
+	type ChildStatus,
+	type ChildUsage,
+	classifyChildStatus,
+	createChildResult,
+	recordStopState,
+	setupFailureResult,
+} from "./lifecycle.ts";
+import { chainProgress } from "./progress.ts";
 import { usageRecord } from "./usage.ts";
 
 const MAX_PARALLEL_TASKS = 8;
@@ -141,37 +152,19 @@ function formatToolCall(
 	}
 }
 
-interface UsageStats {
-	input: number;
-	output: number;
-	cacheRead: number;
-	cacheWrite: number;
-	cost: number;
-	contextTokens: number;
-	turns: number;
-}
+type UsageStats = ChildUsage;
 
-type ChildStatus = "pending" | "running" | "completed" | "failed" | "aborted";
-
-interface SingleResult {
-	agent: string;
-	agentSource: "user" | "project" | "unknown";
-	task: string;
-	status: ChildStatus;
-	exitCode: number | null;
+interface SingleResult extends ChildResult {
 	messages: Message[];
 	stderr: string;
-	usage: UsageStats;
-	model?: string;
-	stopReason?: string;
-	errorMessage?: string;
 	terminationSignal?: NodeJS.Signals;
-	step?: number;
 }
 
 interface SubagentDetails {
 	mode: "single" | "parallel" | "chain";
 	results: SingleResult[];
+	/** Chain steps the caller asked for. Feeds the done/total display. */
+	requestedSteps: number;
 	isError: boolean;
 }
 
@@ -348,20 +341,18 @@ function createUnstartedResult(
 	errorMessage?: string,
 ): SingleResult {
 	return {
-		agent,
-		agentSource: "unknown",
-		task,
-		status,
-		exitCode: null,
+		...createChildResult({ agent, task, step, status, errorMessage }),
 		messages: [],
 		stderr: "",
-		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
-		errorMessage,
-		step,
 	};
 }
 
-async function runSingleAgent(
+/** Injection points for tests. Production callers omit the argument. */
+export interface RunDeps {
+	writePrompt?: (agentName: string, prompt: string) => Promise<{ dir: string; filePath: string }>;
+}
+
+export async function runSingleAgent(
 	dispatchDefaults: DispatchDefaults,
 	resolvedAgent: ResolvedAgent,
 	agentName: string,
@@ -371,7 +362,9 @@ async function runSingleAgent(
 	onUpdate: OnUpdateCallback | undefined,
 	makeDetails: (results: SingleResult[]) => SubagentDetails,
 	appendUsage: (record: UsageRecord) => void,
+	deps: RunDeps = {},
 ): Promise<SingleResult> {
+	const writePrompt = deps.writePrompt ?? writePromptToTempFile;
 	if (signal?.aborted) {
 		return createUnstartedResult(agentName, task, step, "aborted", "Subagent was aborted before starting");
 	}
@@ -401,16 +394,16 @@ async function runSingleAgent(
 	let tmpPromptDir: string | null = null;
 	let tmpPromptPath: string | null = null;
 	const currentResult: SingleResult = {
-		agent: agentName,
-		agentSource: agent.source,
-		task,
-		status: "running",
-		exitCode: null,
+		...createChildResult({
+			agent: agentName,
+			agentSource: agent.source,
+			task,
+			status: "running",
+			model,
+			step,
+		}),
 		messages: [],
 		stderr: "",
-		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
-		model,
-		step,
 	};
 
 	const emitUpdate = () => {
@@ -422,7 +415,7 @@ async function runSingleAgent(
 
 	try {
 		if (agent.systemPrompt.trim()) {
-			const tmp = await writePromptToTempFile(agent.name, agent.systemPrompt);
+			const tmp = await writePrompt(agent.name, agent.systemPrompt);
 			tmpPromptDir = tmp.dir;
 			tmpPromptPath = tmp.filePath;
 			args.push("--append-system-prompt", tmpPromptPath);
@@ -436,7 +429,7 @@ async function runSingleAgent(
 
 		args.push(`Task: ${task}`);
 		emitUpdate();
-		let wasAborted = false;
+		let abortRequested = false;
 		const outcome = await new Promise<ProcessOutcome>((resolve) => {
 			const invocation = getPiInvocation(args);
 			let settled = false;
@@ -473,8 +466,7 @@ async function runSingleAgent(
 					currentResult.usage.cost += message.usage.cost.total;
 					currentResult.usage.contextTokens = message.usage.totalTokens;
 					if (!currentResult.model) currentResult.model = message.model;
-					currentResult.stopReason = message.stopReason;
-					currentResult.errorMessage = message.errorMessage;
+					recordStopState(currentResult, message);
 					const record = usageRecord(message, currentResult.agent);
 					if (record) appendUsage(record);
 				}
@@ -491,9 +483,11 @@ async function runSingleAgent(
 				resolve(result);
 			};
 			const abortProcess = () => {
+				// Record the request before the guards: `kill()` returning false must
+				// not turn a requested abort into a reported success.
+				abortRequested = true;
 				if (closed || exited || proc.exitCode !== null || proc.signalCode !== null) return;
 				if (!proc.kill("SIGTERM")) return;
-				wasAborted = true;
 				killTimer = setTimeout(() => {
 					if (!closed && !exited) proc.kill("SIGKILL");
 				}, 5000);
@@ -543,26 +537,31 @@ async function runSingleAgent(
 
 		currentResult.exitCode = outcome.code;
 		currentResult.terminationSignal = outcome.signal ?? undefined;
+		currentResult.status = classifyChildStatus({
+			abortRequested,
+			spawnError: Boolean(outcome.spawnError),
+			terminationSignal: outcome.signal,
+			exitCode: outcome.code,
+			stopReason: currentResult.stopReason,
+		});
 
-		if (wasAborted) {
-			currentResult.status = "aborted";
-			currentResult.errorMessage ||= "Subagent was aborted";
-		} else if (outcome.spawnError) {
-			currentResult.status = "failed";
+		if (outcome.spawnError) {
 			currentResult.errorMessage = `Failed to spawn subagent: ${outcome.spawnError.message}`;
+		} else if (abortRequested) {
+			currentResult.errorMessage ||= "Subagent was aborted";
 		} else if (outcome.signal) {
-			currentResult.status = "failed";
 			currentResult.errorMessage ||= `Subagent terminated by signal ${outcome.signal}`;
 		} else if (outcome.code !== 0) {
-			currentResult.status = "failed";
 			currentResult.errorMessage ||= `Subagent exited with code ${outcome.code}`;
-		} else if (currentResult.stopReason === "aborted") {
-			currentResult.status = "aborted";
-		} else if (currentResult.stopReason === "error") {
-			currentResult.status = "failed";
-		} else {
-			currentResult.status = "completed";
 		}
+		return currentResult;
+	} catch (error) {
+		// A setup failure, such as a prompt write that cannot create its file, must
+		// not escape. mapWithConcurrencyLimit would reject and the whole parallel
+		// batch would lose every result. Report this one task as failed instead.
+		const failed = setupFailureResult(agentName, task, step, error, agent.source);
+		currentResult.status = failed.status;
+		currentResult.errorMessage = failed.errorMessage;
 		return currentResult;
 	} finally {
 		if (tmpPromptPath) {
@@ -646,12 +645,19 @@ export default function (pi: ExtensionAPI) {
 			const hasTasks = (params.tasks?.length ?? 0) > 0;
 			const hasSingle = Boolean(params.agent && params.task);
 			const modeCount = Number(hasChain) + Number(hasTasks) + Number(hasSingle);
+			const dispatchMode: "single" | "parallel" | "chain" = hasChain
+				? "chain"
+				: hasTasks
+					? "parallel"
+					: "single";
+			const requestedChainSteps = params.chain?.length ?? 0;
 
 			const makeDetails =
-				(mode: "single" | "parallel" | "chain", forceError = false) =>
+				(mode: "single" | "parallel" | "chain", forceError = false, steps = 0) =>
 				(results: SingleResult[]): SubagentDetails => ({
 					mode,
 					results,
+					requestedSteps: steps,
 					isError: forceError || results.some(isFailedResult),
 				});
 
@@ -676,7 +682,7 @@ export default function (pi: ExtensionAPI) {
 			);
 			const resolvedSingle = params.agent ? resolveAgent(ctx.cwd, agentScope, params.agent, params.cwd) : undefined;
 
-			if ((agentScope === "project" || agentScope === "both") && confirmProjectAgents && ctx.hasUI) {
+			if (agentScope === "project" || agentScope === "both") {
 				let selectedAgents: ResolvedAgent[] = [];
 				if (hasChain) selectedAgents = resolvedChain;
 				else if (hasTasks) selectedAgents = resolvedTasks;
@@ -692,12 +698,29 @@ export default function (pi: ExtensionAPI) {
 					ctx.isProjectTrusted() && discovery.projectAgentsDir
 						? fs.realpathSync(discovery.projectAgentsDir)
 						: undefined;
-				const projectAgentsRequested = Array.from(projectAgentsByPath.values()).filter(
+				const unapproved = Array.from(projectAgentsByPath.values()).filter(
 					(agent) =>
 						!trustedProjectAgentsDir || fs.realpathSync(path.dirname(agent.filePath)) !== trustedProjectAgentsDir,
 				);
-				if (projectAgentsRequested.length > 0) {
-					const sources = projectAgentsRequested.map((agent) => `- ${agent.name}: ${agent.filePath}`).join("\n");
+
+				const gate = gateProjectAgents({
+					scope: agentScope,
+					confirmEnabled: confirmProjectAgents,
+					hasUI: ctx.hasUI,
+					unapprovedCount: unapproved.length,
+				});
+
+				if (gate.kind === "refuse") {
+					// A prompt is required but impossible. Never run repo-controlled agents
+					// silently, and report the refusal as a non-success.
+					return {
+						content: [{ type: "text", text: `Canceled: ${gate.reason}` }],
+						details: makeDetails(dispatchMode, true, requestedChainSteps)([]),
+					};
+				}
+
+				if (gate.kind === "ask") {
+					const sources = unapproved.map((agent) => `- ${agent.name}: ${agent.filePath}`).join("\n");
 					const ok = await ctx.ui.confirm(
 						"Run project-local agents?",
 						`Sources:\n${sources}\n\nProject agents are repo-controlled. Only continue for trusted repositories.`,
@@ -705,7 +728,7 @@ export default function (pi: ExtensionAPI) {
 					if (!ok) {
 						return {
 							content: [{ type: "text", text: "Canceled: project-local agents not approved." }],
-							details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single")([]),
+							details: makeDetails(dispatchMode, true, requestedChainSteps)([]),
 						};
 					}
 				}
@@ -728,7 +751,7 @@ export default function (pi: ExtensionAPI) {
 									const allResults = [...results, currentResult];
 									onUpdate({
 										content: partial.content,
-										details: makeDetails("chain")(allResults),
+										details: makeDetails("chain", false, requestedChainSteps)(allResults),
 									});
 								}
 							}
@@ -742,7 +765,7 @@ export default function (pi: ExtensionAPI) {
 						i + 1,
 						signal,
 						chainUpdate,
-						makeDetails("chain"),
+						makeDetails("chain", false, requestedChainSteps),
 						(record) => pi.appendUsage(record),
 					);
 					results.push(result);
@@ -754,10 +777,12 @@ export default function (pi: ExtensionAPI) {
 							content: [
 								{
 									type: "text",
-									text: truncateModelOutput(`Chain stopped at step ${i + 1} (${step.agent}): ${errorMsg}`),
+									text: truncateModelOutput(
+										`Chain stopped at step ${i + 1} of ${requestedChainSteps} (${step.agent}): ${errorMsg}`,
+									),
 								},
 							],
-							details: makeDetails("chain")(results),
+							details: makeDetails("chain", false, requestedChainSteps)(results),
 						};
 					}
 					previousOutput = getFinalOutput(result.messages);
@@ -769,7 +794,7 @@ export default function (pi: ExtensionAPI) {
 							text: truncateModelOutput(getFinalOutput(results[results.length - 1].messages) || "(no output)"),
 						},
 					],
-					details: makeDetails("chain")(results),
+					details: makeDetails("chain", false, requestedChainSteps)(results),
 				};
 			}
 
@@ -791,14 +816,13 @@ export default function (pi: ExtensionAPI) {
 				// Initialize placeholder results
 				for (let i = 0; i < params.tasks.length; i++) {
 					allResults[i] = {
-						agent: params.tasks[i].agent,
-						agentSource: "unknown",
-						task: params.tasks[i].task,
-						status: "pending",
-						exitCode: null,
+						...createChildResult({
+							agent: params.tasks[i].agent,
+							task: params.tasks[i].task,
+							status: "pending",
+						}),
 						messages: [],
 						stderr: "",
-						usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
 					};
 				}
 
@@ -1068,13 +1092,13 @@ export default function (pi: ExtensionAPI) {
 			};
 
 			if (details.mode === "chain") {
-				const successCount = details.results.filter((result) => result.status === "completed").length;
-				const hasActive = details.results.some(
-					(result) => result.status === "pending" || result.status === "running",
+				const progress = chainProgress(
+					details.results.map((result) => result.status),
+					details.requestedSteps,
 				);
 				let icon = theme.fg("error", "✗");
-				if (hasActive) icon = theme.fg("warning", "⏳");
-				else if (successCount === details.results.length) icon = theme.fg("success", "✓");
+				if (progress.icon === "active") icon = theme.fg("warning", "⏳");
+				else if (progress.icon === "check") icon = theme.fg("success", "✓");
 
 				if (expanded) {
 					const container = new Container();
@@ -1083,7 +1107,7 @@ export default function (pi: ExtensionAPI) {
 							icon +
 								" " +
 								theme.fg("toolTitle", theme.bold("chain ")) +
-								theme.fg("accent", `${successCount}/${details.results.length} steps`),
+								theme.fg("accent", progress.label),
 							0,
 							0,
 						),
@@ -1146,7 +1170,7 @@ export default function (pi: ExtensionAPI) {
 					icon +
 					" " +
 					theme.fg("toolTitle", theme.bold("chain ")) +
-					theme.fg("accent", `${successCount}/${details.results.length} steps`);
+					theme.fg("accent", progress.label);
 				for (const r of details.results) {
 					const rIcon = resultIcon(r);
 					const displayItems = getDisplayItems(r.messages);
