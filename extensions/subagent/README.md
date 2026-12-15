@@ -18,15 +18,9 @@ subagent/
 ├── README.md            # This file
 ├── index.ts             # The extension (entry point)
 ├── agents.ts            # Agent discovery logic
-├── agents/              # Sample agent definitions
-│   ├── scout.md         # Fast recon, returns compressed context
-│   ├── planner.md       # Creates implementation plans
-│   ├── reviewer.md      # Code review
-│   └── worker.md        # General-purpose (full capabilities)
-└── prompts/             # Workflow presets (prompt templates)
-    ├── implement.md     # scout -> planner -> worker
-    ├── scout-and-plan.md    # scout -> planner (no implementation)
-    └── implement-and-review.md  # worker -> reviewer -> worker
+└── agents/              # Sample agent definitions
+    ├── explorer.md      # Read-only search and scoping
+    └── builder.md       # Edits existing files
 ```
 
 ## Installation
@@ -37,8 +31,6 @@ Copied from the Pi repository (`packages/coding-agent/examples/extensions/subage
 pi install ./extensions/subagent
 ```
 
-The package declares `prompts/*.md`, so the workflow prompts load with it.
-
 Agents are discovered only from `~/.pi/agent/agents` and `.pi/agents`, never from a package. To use the sample agents, symlink them:
 
 ```bash
@@ -48,7 +40,7 @@ for f in "$(pwd)"/extensions/subagent/agents/*.md; do
 done
 ```
 
-The sample agents pin `model: accounts/fireworks/models/deepseek-v4p1-flash-1017` instead of the upstream Claude models.
+The sample agents omit `model`, so they inherit the dispatching session's model and thinking level.
 
 ## Security Model
 
@@ -66,24 +58,17 @@ When running interactively, the tool prompts for confirmation before running pro
 
 ### Single agent
 ```
-Use scout to find all authentication code
+Use explorer to find all authentication code
 ```
 
 ### Parallel execution
 ```
-Run 2 scouts in parallel: one to find models, one to find providers
+Run 2 explorers in parallel: one to find models, one to find providers
 ```
 
 ### Chained workflow
 ```
-Use a chain: first have scout find the read tool, then have planner suggest improvements
-```
-
-### Workflow prompts
-```
-/implement add Redis caching to the session store
-/scout-and-plan refactor auth to support OAuth
-/implement-and-review add input validation to API endpoints
+Use a chain: first have explorer find the session store, then have builder add the cache
 ```
 
 ## Tool Modes
@@ -147,18 +132,8 @@ Project agents override user agents with the same name when `agentScope: "both"`
 
 | Agent | Purpose | Model | Tools |
 |-------|---------|-------|-------|
-| `scout` | Fast codebase recon | Haiku | read, grep, find, ls, bash |
-| `planner` | Implementation plans | Sonnet | read, grep, find, ls |
-| `reviewer` | Code review | Sonnet | read, grep, find, ls, bash |
-| `worker` | General-purpose | Sonnet | (all default) |
-
-## Workflow Prompts
-
-| Prompt | Flow |
-|--------|------|
-| `/implement <query>` | scout → planner → worker |
-| `/scout-and-plan <query>` | scout → planner |
-| `/implement-and-review <query>` | worker → reviewer → worker |
+| `explorer` | Read-only search and scoping | inherited | read, fffind, ffgrep |
+| `builder` | Edits existing files | inherited | read, fffind, ffgrep, edit |
 
 ## Error Handling
 

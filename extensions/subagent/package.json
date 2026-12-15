@@ -4,8 +4,7 @@
   "type": "module",
   "keywords": ["pi-package"],
   "pi": {
-    "extensions": ["./index.ts"],
-    "prompts": ["./prompts/*.md"]
+    "extensions": ["./index.ts"]
   },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": "*",
