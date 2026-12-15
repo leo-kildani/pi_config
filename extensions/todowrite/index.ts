@@ -59,7 +59,7 @@ const TodoParams = Type.Object({
 							"Todo text. Required for a new id. For an existing id, omit to keep the current text.",
 					}),
 				),
-				status: Type.Optional(StringEnum(TODO_STATUSES)),
+				status: Type.Optional(Type.Unsafe<TodoStatus>(StringEnum(TODO_STATUSES))),
 			}),
 		),
 	),
@@ -74,7 +74,7 @@ const TodoOutput = Type.Object({
 		Type.Object({
 			id: Type.String(),
 			content: Type.String(),
-			status: StringEnum(TODO_STATUSES),
+			status: Type.Unsafe<TodoStatus>(StringEnum(TODO_STATUSES)),
 		}),
 	),
 });
