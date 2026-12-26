@@ -20,12 +20,10 @@ import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-co
 import type { Message } from "@earendil-works/pi-ai";
 import { StringEnum } from "@earendil-works/pi-ai";
 import {
-	CONFIG_DIR_NAME,
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
 	type ExtensionAPI,
 	formatReadLineRange,
-	getAgentDir,
 	getMarkdownTheme,
 	type JsonAgentSessionEvent,
 	truncateHead,
@@ -34,7 +32,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { type AgentConfig, type AgentScope, discoverAgents } from "./agents.ts";
+import { type AgentConfig, type AgentScope, discoverAgents, formatAgentRoster } from "./agents.ts";
 import { gateProjectAgents } from "./gate.ts";
 import {
 	type ChildResult,
@@ -53,6 +51,9 @@ const MAX_CONCURRENCY = 4;
 const COLLAPSED_ITEM_COUNT = 10;
 const PER_TASK_OUTPUT_CAP = 50 * 1024;
 const TRUNCATION_NOTICE_RESERVE = 256;
+
+/** Session cwd for the description roster. Updated on every session start. */
+let sessionCwd = process.cwd();
 
 function formatTokens(count: number): string {
 	if (count < 1000) return count.toString();
@@ -582,13 +583,13 @@ export async function runSingleAgent(
 }
 
 const TaskItem = Type.Object({
-	agent: Type.String({ description: "Name of the agent to invoke" }),
+	agent: Type.String({ description: "Agent name from the roster in the subagent tool description" }),
 	task: Type.String({ description: "Task to delegate to the agent" }),
 	cwd: Type.Optional(Type.String({ description: "Working directory for the agent process" })),
 });
 
 const ChainItem = Type.Object({
-	agent: Type.String({ description: "Name of the agent to invoke" }),
+	agent: Type.String({ description: "Agent name from the roster in the subagent tool description" }),
 	task: Type.String({ description: "Task with optional {previous} placeholder for prior output" }),
 	cwd: Type.Optional(Type.String({ description: "Working directory for the agent process" })),
 });
@@ -601,7 +602,9 @@ const AgentScopeSchema = Type.Unsafe<AgentScope>(
 );
 
 const SubagentParams = Type.Object({
-	agent: Type.Optional(Type.String({ description: "Name of the agent to invoke (for single mode)" })),
+	agent: Type.Optional(
+		Type.String({ description: "Agent name from the roster in the subagent tool description (single mode)" }),
+	),
 	task: Type.Optional(Type.String({ description: "Task to delegate (for single mode)" })),
 	tasks: Type.Optional(Type.Array(TaskItem, { description: "Array of {agent, task} for parallel execution" })),
 	chain: Type.Optional(Type.Array(ChainItem, { description: "Array of {agent, task} for sequential execution" })),
@@ -612,6 +615,14 @@ const SubagentParams = Type.Object({
 	cwd: Type.Optional(Type.String({ description: "Working directory for the agent process (single mode)" })),
 });
 
+function buildToolDescription(cwd: string): string {
+	return [
+		"Delegate tasks to specialized subagents with isolated context.",
+		"Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
+		formatAgentRoster(discoverAgents(cwd, "both").agents),
+	].join("\n");
+}
+
 export default function (pi: ExtensionAPI) {
 	// Tool execute results cannot set runtime error state directly, so patch it through the result hook.
 	pi.on("tool_result", (event) => {
@@ -620,15 +631,19 @@ export default function (pi: ExtensionAPI) {
 		if (details?.isError) return { isError: true };
 	});
 
+	pi.on("session_start", (_event, ctx) => {
+		sessionCwd = ctx.cwd;
+	});
+
 	pi.registerTool({
 		name: "subagent",
 		label: "Subagent",
-		description: [
-			"Delegate tasks to specialized subagents with isolated context.",
-			"Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
-			`Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}).`,
-			`To enable project-local agents in ${CONFIG_DIR_NAME}/agents, set agentScope: "both" (or "project").`,
-		].join(" "),
+		description: buildToolDescription(sessionCwd),
+		// The roster must reach the model without discovery calls, so rebuild it
+		// whenever the model-facing tool descriptions are prepared.
+		prepareLoadout() {
+			return { descriptions: { subagent: buildToolDescription(sessionCwd) } };
+		},
 		parameters: SubagentParams,
 
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {

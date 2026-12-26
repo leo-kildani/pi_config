@@ -11,6 +11,7 @@ Delegate tasks to specialized subagents with isolated context windows.
 - **Usage display**: Shows turns, tokens, cost, and context usage inside each subagent result
 - **Abort support**: Ctrl+C propagates to kill subagent processes
 - **Session accounting**: Reports subagent usage to the session footer and `/session` with `pi.appendUsage()`
+- **Zero-discovery roster**: The tool description lists every available agent (name, source, description) via `prepareLoadout`, so a model can pick the right agent — with the right `agentScope` — in one call, without first listing and reading agent files
 
 ## Structure
 

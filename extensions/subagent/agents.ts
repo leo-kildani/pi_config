@@ -146,6 +146,28 @@ export function discoverAgents(cwd: string, scope: AgentScope): AgentDiscoveryRe
 	return { agents: Array.from(agentMap.values()), projectAgentsDir };
 }
 
+/**
+ * Model-facing agent roster for the subagent tool description.
+ *
+ * One line per agent: name, source, description. The model picks the agent and
+ * the right agentScope from this list, so spawning needs no discovery calls.
+ */
+export function formatAgentRoster(agents: AgentConfig[]): string {
+	const userDir = path.join(getAgentDir(), "agents");
+	const projectDir = path.join(CONFIG_DIR_NAME, "agents");
+	const where = `${userDir} (user) or ${projectDir} (project): frontmatter name, description, tools, model.`;
+	if (agents.length === 0) {
+		return `No agents installed. Add an .md agent file in ${where}`;
+	}
+	const lines = agents.map((agent) => `- ${agent.name} [${agent.source}]: ${agent.description}`);
+	return [
+		"Available agents:",
+		...lines,
+		'Agents marked [project] need agentScope: "both". User agents need no agentScope.',
+		`To add an agent, write an .md file in ${where}`,
+	].join("\n");
+}
+
 export function formatAgentList(agents: AgentConfig[], maxItems: number): { text: string; remaining: number } {
 	if (agents.length === 0) return { text: "none", remaining: 0 };
 	const listed = agents.slice(0, maxItems);
