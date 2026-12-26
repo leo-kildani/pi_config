@@ -639,6 +639,14 @@ export default function (pi: ExtensionAPI) {
 		name: "subagent",
 		label: "Subagent",
 		description: buildToolDescription(sessionCwd),
+		// Without a promptSnippet, the default system prompt leaves the tool out of
+		// its visible <tools> list, and tool_search (which indexes only codemode and
+		// deferred tools) cannot find a direct tool, so models that follow that
+		// discovery flow conclude the tool does not exist.
+		promptSnippet: "Delegate a task to an isolated subagent; the tool description lists the available agents",
+		promptGuidelines: [
+			"The subagent tool is registered directly and always callable — do not use tool_search for it; pick the agent name from the roster in the subagent tool description.",
+		],
 		// The roster must reach the model without discovery calls, so rebuild it
 		// whenever the model-facing tool descriptions are prepared.
 		prepareLoadout() {

@@ -12,6 +12,7 @@ Delegate tasks to specialized subagents with isolated context windows.
 - **Abort support**: Ctrl+C propagates to kill subagent processes
 - **Session accounting**: Reports subagent usage to the session footer and `/session` with `pi.appendUsage()`
 - **Zero-discovery roster**: The tool description lists every available agent (name, source, description) via `prepareLoadout`, so a model can pick the right agent — with the right `agentScope` — in one call, without first listing and reading agent files
+- **Visible in the tools list**: A `promptSnippet` puts the tool in the system prompt's visible `<tools>` section, and a guideline steers models away from `tool_search` (which indexes only codemode and deferred tools, never this direct tool)
 
 ## Structure
 
