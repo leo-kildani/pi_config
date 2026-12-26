@@ -7,6 +7,13 @@ disable-model-invocation: true
 
 Write a handoff document summarising the current conversation so a fresh agent can continue the work. Save to the temporary directory of the user's OS (`$TMPDIR`, else `/tmp`; `%TEMP%` on Windows) - not the current workspace.
 
+Identify where the receiving agent works. For a receiving agent outside the current repository, write an interface brief rather than a repository summary:
+
+- State the receiving agent's task, required inputs, expected outputs, and acceptance criteria.
+- Specify each interface the agent must use or provide. Include the applicable API contracts, data schemas, file formats, commands, paths, URLs, and examples.
+- Reference required artifacts by path or URL. Explain current-repository behavior only where it defines an interface or required action.
+- Omit commit history, branch state, and current-repository implementation details that do not define the receiving agent's task or interfaces.
+
 Include a "suggested skills" section in the document, naming which skills the next agent should call the Skill tool for.
 
 Do not duplicate content already captured in other artifacts (specs, plans, ADRs, issues, commits, diffs). Reference them by path or URL instead.
