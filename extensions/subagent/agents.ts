@@ -4,6 +4,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { CONFIG_DIR_NAME, getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 
 export type AgentScope = "user" | "project" | "both";
@@ -13,6 +14,7 @@ export interface AgentConfig {
 	description: string;
 	tools?: string[];
 	model?: string;
+	thinking?: ThinkingLevel;
 	systemPrompt: string;
 	source: "user" | "project";
 	filePath: string;
@@ -36,6 +38,7 @@ type AgentFrontmatter = {
 	description?: unknown;
 	tools?: unknown;
 	model?: unknown;
+	thinking?: unknown;
 };
 
 /**
@@ -96,6 +99,8 @@ function loadAgentsFromDir(dir: string, source: "user" | "project"): AgentConfig
 			description: frontmatter.description,
 			tools: parseToolList(frontmatter.tools),
 			model: typeof frontmatter.model === "string" ? frontmatter.model : undefined,
+			thinking:
+				typeof frontmatter.thinking === "string" ? (frontmatter.thinking as ThinkingLevel) : undefined,
 			systemPrompt: body,
 			source,
 			filePath,
@@ -155,7 +160,7 @@ export function discoverAgents(cwd: string, scope: AgentScope): AgentDiscoveryRe
 export function formatAgentRoster(agents: AgentConfig[]): string {
 	const userDir = path.join(getAgentDir(), "agents");
 	const projectDir = path.join(CONFIG_DIR_NAME, "agents");
-	const where = `${userDir} (user) or ${projectDir} (project): frontmatter name, description, tools, model.`;
+	const where = `${userDir} (user) or ${projectDir} (project): frontmatter name, description, tools, model, thinking.`;
 	if (agents.length === 0) {
 		return `No agents installed. Add an .md agent file in ${where}`;
 	}

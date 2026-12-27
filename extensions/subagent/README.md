@@ -45,7 +45,7 @@ for f in "$(pwd)"/extensions/subagent/agents/*.md; do
 done
 ```
 
-The sample agents omit `model`, so they inherit the dispatching session's model and thinking level.
+The sample agents omit `model` and `thinking`, so they inherit the dispatching session's model and thinking level.
 
 ## Security Model
 
@@ -127,12 +127,15 @@ name: my-agent
 description: What this agent does
 tools: read, grep, find, ls
 model: claude-haiku-4-5
+thinking: high
 ---
 
 System prompt for the agent goes here.
 ```
 
-When `model` is omitted, the subagent inherits the dispatching session's active model and thinking level.
+`thinking` accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`.
+
+The subagent inherits the session model when `model` is omitted. It inherits the session thinking level only when both `model` and `thinking` are omitted.
 
 **Locations:**
 - `~/.pi/agent/agents/*.md` - User-level (with `agentScope: "user"` or `"both"`)

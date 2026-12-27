@@ -29,7 +29,7 @@ describe("formatAgentRoster", () => {
 
 	it("describes the agent file format and directories", () => {
 		const roster = formatAgentRoster([{ ...base, name: "explorer", description: "explores", source: "user" }]);
-		assert.match(roster, /frontmatter name, description, tools, model/);
+		assert.match(roster, /frontmatter name, description, tools, model, thinking/);
 		assert.match(roster, /agents \(user\) or .*agents \(project\)/);
 	});
 
